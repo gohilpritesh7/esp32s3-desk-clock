@@ -1,0 +1,14 @@
+# PlatformIO build directories and tool packages
+.pio/
+.pio_core/
+.venv/
+
+# Editor and IDE files
+.vscode/
+.idea/
+*.swp
+*~
+
+# Python cache
+__pycache__/
+*.py[cod]
