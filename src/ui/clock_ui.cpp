@@ -3,6 +3,7 @@
 #include "gujarati_header_font.h"
 #include "../services/gujarati_calendar.h"
 #include <WiFi.h>
+#include <Preferences.h>
 
 ClockUI::ClockUI(LGFX_Waveshare43 &lcd, CH422G &ioExpander, TimeService &timeService)
     : _lcd(lcd),
@@ -10,12 +11,14 @@ ClockUI::ClockUI(LGFX_Waveshare43 &lcd, CH422G &ioExpander, TimeService &timeSer
       _timeService(timeService),
       _secSprite(&lcd),
       _currentTheme(ClockTheme::OBSIDIAN_CYAN),
-      _currentFont(ClockFont::MODERN_SANS),
+      _currentFont(ClockFont::GUJARATI_BALOO),
+      _clockMode(ClockMode::DIGITAL),
       _brightnessPct(100),
       _backlightOn(true),
       _nightModeActive(false),
       _needsFullRedraw(true),
       _showSideMetrics(false),
+      _upsideDown(false),
       _quickDrawerOpen(false),
       _settingsDashboardOpen(false),
       _activeDropdown(ActiveDropdown::NONE),
@@ -42,6 +45,13 @@ bool ClockUI::begin() {
 
     _cachedStackScreenX = -1;
     _cachedStackScreenY = -1;
+
+    Preferences prefs;
+    if (prefs.begin("clock_ui", true)) {
+        _upsideDown = prefs.getBool("upside_down", false);
+        prefs.end();
+    }
+    _lcd.setRotation(_upsideDown ? 2 : 0);
 
     _needsFullRedraw = true;
     return true;
@@ -127,6 +137,39 @@ void ClockUI::cycleFont() {
     int next = (static_cast<int>(_currentFont) + 1) % static_cast<int>(ClockFont::FONT_COUNT);
     _currentFont = static_cast<ClockFont>(next);
     _needsFullRedraw = true;
+}
+
+void ClockUI::toggleClockMode() {
+    _clockMode = (_clockMode == ClockMode::DIGITAL) ? ClockMode::ANALOG_CLOCK : ClockMode::DIGITAL;
+    _needsFullRedraw = true;
+}
+
+void ClockUI::setClockMode(ClockMode mode) {
+    if (_clockMode != mode) {
+        _clockMode = mode;
+        _needsFullRedraw = true;
+    }
+}
+
+void ClockUI::toggleDisplayRotation() {
+    setDisplayUpsideDown(!_upsideDown);
+}
+
+void ClockUI::setDisplayUpsideDown(bool upsideDown) {
+    if (_upsideDown != upsideDown) {
+        _upsideDown = upsideDown;
+        _lcd.setRotation(_upsideDown ? 2 : 0);
+
+        Preferences prefs;
+        if (prefs.begin("clock_ui", false)) {
+            prefs.putBool("upside_down", _upsideDown);
+            prefs.end();
+        }
+
+        _cachedStackScreenX = -1;
+        _cachedStackScreenY = -1;
+        _needsFullRedraw = true;
+    }
 }
 
 void ClockUI::setBrightnessPct(uint8_t pct) {
@@ -278,8 +321,18 @@ bool ClockUI::handleQuickDrawerTouch(int32_t x, int32_t y) {
                 ThemeColors tc = getThemeColors();
                 renderStaticBackground(tc);
                 renderHeader(tc);
-                renderTimeDigits(tc);
-                renderSeconds(tc);
+                if (_clockMode == ClockMode::ANALOG_CLOCK) {
+                    bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
+                    int cx = _showSideMetrics ? 275 : 400;
+                    int cy = showCalendar ? 208 : 235;
+                    int radius = showCalendar ? 110 : 130;
+                    renderAnalogDialStatic(tc, cx, cy, radius);
+                    renderAnalogHands(tc, cx, cy, radius);
+                } else {
+                    renderTimeDigits(tc);
+                    renderSeconds(tc);
+                }
+                renderSubClockPanchang(tc);
                 renderFooter(tc);
                 renderProgressBar(tc);
                 renderQuickDrawer(tc);
@@ -291,7 +344,21 @@ bool ClockUI::handleQuickDrawerTouch(int32_t x, int32_t y) {
         if (x >= 380 && x <= 520) {
             cycleFont();
             ThemeColors tc = getThemeColors();
-            renderTimeDigits(tc);
+            renderStaticBackground(tc);
+            renderHeader(tc);
+            if (_clockMode == ClockMode::ANALOG_CLOCK) {
+                bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
+                int cx = _showSideMetrics ? 275 : 400;
+                int cy = showCalendar ? 208 : 235;
+                int radius = showCalendar ? 110 : 130;
+                renderAnalogDialStatic(tc, cx, cy, radius);
+                renderAnalogHands(tc, cx, cy, radius);
+            } else {
+                renderTimeDigits(tc);
+            }
+            renderSubClockPanchang(tc);
+            renderFooter(tc);
+            renderProgressBar(tc);
             renderQuickDrawer(tc);
             return true;
         }
@@ -302,8 +369,18 @@ bool ClockUI::handleQuickDrawerTouch(int32_t x, int32_t y) {
             ThemeColors tc = getThemeColors();
             renderStaticBackground(tc);
             renderHeader(tc);
-            renderTimeDigits(tc);
-            renderSeconds(tc);
+            if (_clockMode == ClockMode::ANALOG_CLOCK) {
+                bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
+                int cx = _showSideMetrics ? 275 : 400;
+                int cy = showCalendar ? 208 : 235;
+                int radius = showCalendar ? 110 : 130;
+                renderAnalogDialStatic(tc, cx, cy, radius);
+                renderAnalogHands(tc, cx, cy, radius);
+            } else {
+                renderTimeDigits(tc);
+                renderSeconds(tc);
+            }
+            renderSubClockPanchang(tc);
             renderFooter(tc);
             renderProgressBar(tc);
             renderQuickDrawer(tc);
@@ -403,6 +480,7 @@ bool ClockUI::handleDropdownTouch(int32_t x, int32_t y) {
             int idx = (y - (my + 6)) / 40;
             if (idx >= 0 && idx < 4) {
                 _currentTheme = static_cast<ClockTheme>(idx);
+                _needsFullRedraw = true;
                 _activeDropdown = ActiveDropdown::NONE;
                 renderSettingsDashboard(getThemeColors());
                 return true;
@@ -414,6 +492,7 @@ bool ClockUI::handleDropdownTouch(int32_t x, int32_t y) {
             int idx = (y - (my + 6)) / 40;
             if (idx >= 0 && idx < 4) {
                 _currentFont = static_cast<ClockFont>(idx);
+                _needsFullRedraw = true;
                 _activeDropdown = ActiveDropdown::NONE;
                 renderSettingsDashboard(getThemeColors());
                 return true;
@@ -811,6 +890,14 @@ void ClockUI::renderSettingsDashboard(const ThemeColors &colors) {
     _lcd.setTextColor(colors.accent, colors.cardBg);
     _lcd.drawString("SETTINGS & CONFIGURATION", 35, 42);
 
+    // Flip 180 (Upside-Down) toggle button in title bar (x=545..710, y=21..59)
+    _lcd.fillRoundRect(545, 21, 165, 38, 8, _upsideDown ? colors.accent : colors.barBg);
+    _lcd.drawRoundRect(545, 21, 165, 38, 8, _upsideDown ? colors.accent : colors.cardBorder);
+    _lcd.setTextDatum(textdatum_t::middle_center);
+    _lcd.setFont(&fonts::FreeSansBold9pt7b);
+    _lcd.setTextColor(_upsideDown ? colors.cardBg : colors.textPrimary, _upsideDown ? colors.accent : colors.barBg);
+    _lcd.drawString(_upsideDown ? "FLIP 180: ON" : "FLIP 180: OFF", 545 + 82, 40);
+
     // Close button (X) at top right (x=725..770, y=20..60)
     _lcd.fillRoundRect(725, 20, 45, 40, 8, colors.barBg);
     _lcd.drawRoundRect(725, 20, 45, 40, 8, colors.cardBorder);
@@ -857,10 +944,7 @@ void ClockUI::renderSettingsDashboard(const ThemeColors &colors) {
     _lcd.setTextColor(colors.accent, colors.barBg);
     _lcd.drawString("v", 695, 93);
 
-    // Row 2: POWER / DIM Dropdown & CLOCK METRICS Toggle (y=125..165)
-    // Label: POWER
-    _lcd.setTextDatum(textdatum_t::middle_left);
-    // Row 2: BRIGHTNESS SLIDER, SLEEP, and CLOCK METRICS (y=125..165)
+    // Row 2: BRIGHTNESS SLIDER, SLEEP, METRICS, and CLOCK MODE (y=125..165)
     char bValStr[24];
     snprintf(bValStr, sizeof(bValStr), "BRIGHT: %d%%", _brightnessPct);
     _lcd.setTextDatum(textdatum_t::middle_left);
@@ -868,10 +952,10 @@ void ClockUI::renderSettingsDashboard(const ThemeColors &colors) {
     _lcd.setTextColor(colors.textSecondary, colors.cardBg);
     _lcd.drawString(bValStr, 35, 144);
 
-    // Slider Track Container (x=150..370, w=220, h=18)
-    int trackX = 150;
+    // Slider Track Container (x=140..290, w=150, h=18)
+    int trackX = 140;
     int trackY = 135;
-    int trackW = 220;
+    int trackW = 150;
     int trackH = 18;
     _lcd.fillRoundRect(trackX, trackY, trackW, trackH, 9, colors.barBg);
     _lcd.drawRoundRect(trackX, trackY, trackW, trackH, 9, colors.cardBorder);
@@ -888,21 +972,30 @@ void ClockUI::renderSettingsDashboard(const ThemeColors &colors) {
     _lcd.fillCircle(thumbX, 144, 11, colors.textPrimary);
     _lcd.drawCircle(thumbX, 144, 11, colors.accent);
 
-    // Sleep Button [ SLEEP ] (x=385, y=125, w=90, h=38)
-    _lcd.fillRoundRect(385, 125, 90, 38, 8, colors.barBg);
-    _lcd.drawRoundRect(385, 125, 90, 38, 8, colors.cardBorder);
+    // Sleep Button [ SLEEP ] (x=305, y=125, w=75, h=38)
+    _lcd.fillRoundRect(305, 125, 75, 38, 8, colors.barBg);
+    _lcd.drawRoundRect(305, 125, 75, 38, 8, colors.cardBorder);
     _lcd.setTextDatum(textdatum_t::middle_center);
     _lcd.setFont(&fonts::FreeSansBold9pt7b);
     _lcd.setTextColor(0xFFB703, colors.barBg); // Warm amber
-    _lcd.drawString("SLEEP", 385 + 45, 125 + 19);
+    _lcd.drawString("SLEEP", 305 + 37, 125 + 19);
 
-    // Metrics Toggle Button (x=490, y=125, w=220, h=38)
-    _lcd.fillRoundRect(490, 125, 220, 38, 8, _showSideMetrics ? colors.accent : colors.barBg);
-    _lcd.drawRoundRect(490, 125, 220, 38, 8, colors.cardBorder);
+    // Metrics Toggle Button (x=392, y=125, w=168, h=38)
+    _lcd.fillRoundRect(392, 125, 168, 38, 8, _showSideMetrics ? colors.accent : colors.barBg);
+    _lcd.drawRoundRect(392, 125, 168, 38, 8, colors.cardBorder);
     _lcd.setTextDatum(textdatum_t::middle_center);
     _lcd.setFont(&fonts::FreeSansBold9pt7b);
     _lcd.setTextColor(_showSideMetrics ? colors.cardBg : colors.textPrimary, _showSideMetrics ? colors.accent : colors.barBg);
-    _lcd.drawString(_showSideMetrics ? "METRICS CARD: ON" : "METRICS CARD: OFF", 490 + 110, 125 + 19);
+    _lcd.drawString(_showSideMetrics ? "METRICS: ON" : "METRICS: OFF", 392 + 84, 125 + 19);
+
+    // Clock Mode Toggle Button: DIGITAL / ANALOG (x=572, y=125, w=180, h=38)
+    bool isAnalog = (_clockMode == ClockMode::ANALOG_CLOCK);
+    _lcd.fillRoundRect(572, 125, 180, 38, 8, isAnalog ? colors.accent : colors.barBg);
+    _lcd.drawRoundRect(572, 125, 180, 38, 8, colors.accent);
+    _lcd.setTextDatum(textdatum_t::middle_center);
+    _lcd.setFont(&fonts::FreeSansBold9pt7b);
+    _lcd.setTextColor(isAnalog ? colors.cardBg : colors.accent, isAnalog ? colors.accent : colors.barBg);
+    _lcd.drawString(isAnalog ? "CLOCK: ANALOG" : "CLOCK: DIGITAL", 572 + 90, 125 + 19);
 
     // Divider Line
     _lcd.drawFastHLine(35, 178, 710, colors.cardBorder);
@@ -992,7 +1085,16 @@ bool ClockUI::handleSettingsDashboardTouch(int32_t x, int32_t y) {
         return handleMcuDetailsTouch(x, y);
     }
 
-    // 3. Close button (x=715..775, y=15..65)
+    // 3. Flip 180 (Upside-Down) Toggle Button (x=540..712, y=15..65)
+    if (x >= 540 && x <= 712 && y >= 15 && y <= 65) {
+        toggleDisplayRotation();
+        ThemeColors tc = getThemeColors();
+        _lcd.fillScreen(tc.bg);
+        renderSettingsDashboard(tc);
+        return true;
+    }
+
+    // 4. Close button (x=715..775, y=15..65)
     if (x >= 715 && x <= 775 && y >= 15 && y <= 65) {
         closeSettingsDashboard();
         return true;
@@ -1012,9 +1114,9 @@ bool ClockUI::handleSettingsDashboardTouch(int32_t x, int32_t y) {
         return true;
     }
 
-    // 6. Brightness Slider Touch (x=135..380, y=115..170)
-    if (x >= 135 && x <= 380 && y >= 115 && y <= 170) {
-        int newPct = 10 + ((x - 150) * 90) / 220;
+    // 6. Brightness Slider Touch (x=135..295, y=115..170)
+    if (x >= 135 && x <= 295 && y >= 115 && y <= 170) {
+        int newPct = 10 + ((x - 140) * 90) / 150;
         newPct = constrain(newPct, 10, 100);
         _brightnessPct = newPct;
         _nightModeActive = (_brightnessPct <= 50);
@@ -1023,22 +1125,29 @@ bool ClockUI::handleSettingsDashboardTouch(int32_t x, int32_t y) {
         return true;
     }
 
-    // 7. Sleep Button (x=385..480, y=115..170)
-    if (x >= 385 && x <= 480 && y >= 115 && y <= 170) {
+    // 7. Sleep Button (x=300..385, y=115..170)
+    if (x >= 300 && x <= 385 && y >= 115 && y <= 170) {
         closeSettingsDashboard();
         setSleep(true);
         return true;
     }
 
-    // 8. Clock Metrics Toggle (x=485..720, y=115..170)
-    if (x >= 485 && x <= 720 && y >= 115 && y <= 170) {
+    // 8. Clock Metrics Toggle (x=390..565, y=115..170)
+    if (x >= 390 && x <= 565 && y >= 115 && y <= 170) {
         _showSideMetrics = !_showSideMetrics;
         _needsFullRedraw = true;
         renderSettingsDashboard(getThemeColors());
         return true;
     }
 
-    // 9. Button 1: Wi-Fi Connect / Disconnect (x=40..390, y=180..250)
+    // 9. Clock Mode Toggle: DIGITAL / ANALOG (x=570..760, y=115..170)
+    if (x >= 570 && x <= 760 && y >= 115 && y <= 170) {
+        toggleClockMode();
+        renderSettingsDashboard(getThemeColors());
+        return true;
+    }
+
+    // 10. Button 1: Wi-Fi Connect / Disconnect (x=40..390, y=180..250)
     if (x >= 40 && x <= 390 && y >= 180 && y <= 250) {
         if (_timeService.isWifiConnected()) {
             _timeService.disconnectWifi();
@@ -1049,21 +1158,21 @@ bool ClockUI::handleSettingsDashboardTouch(int32_t x, int32_t y) {
         return true;
     }
 
-    // 10. Button 2: NTP Time Sync (x=410..760, y=180..250)
+    // 11. Button 2: NTP Time Sync (x=410..760, y=180..250)
     if (x >= 410 && x <= 760 && y >= 180 && y <= 250) {
         _timeService.triggerNtpSync();
         renderSettingsDashboard(getThemeColors());
         return true;
     }
 
-    // 11. Button 3: Wi-Fi Details Trigger (x=40..390, y=305..365)
+    // 12. Button 3: Wi-Fi Details Trigger (x=40..390, y=305..365)
     if (x >= 40 && x <= 390 && y >= 305 && y <= 365) {
         _settingsSubPage = SettingsSubPage::WIFI_DETAILS;
         renderSettingsDashboard(getThemeColors());
         return true;
     }
 
-    // 12. Button 4: MCU Details Trigger (x=410..760, y=305..365)
+    // 13. Button 4: MCU Details Trigger (x=410..760, y=305..365)
     if (x >= 410 && x <= 760 && y >= 305 && y <= 365) {
         _settingsSubPage = SettingsSubPage::MCU_DETAILS;
         renderSettingsDashboard(getThemeColors());
@@ -1087,8 +1196,8 @@ void ClockUI::handleTouchPress(int32_t x, int32_t y) {
 
 void ClockUI::handleTouchDrag(int32_t x, int32_t y) {
     if (_settingsDashboardOpen && _settingsSubPage == SettingsSubPage::MAIN && _activeDropdown == ActiveDropdown::NONE) {
-        if (x >= 135 && x <= 380 && y >= 115 && y <= 170) {
-            int newPct = 10 + ((x - 150) * 90) / 220;
+        if (x >= 135 && x <= 295 && y >= 115 && y <= 170) {
+            int newPct = 10 + ((x - 140) * 90) / 150;
             newPct = constrain(newPct, 10, 100);
             if (newPct != _brightnessPct) {
                 _brightnessPct = newPct;
@@ -1413,60 +1522,244 @@ void ClockUI::renderSeconds(const ThemeColors &colors) {
     _lastRenderedSecond = _timeService.getSecond();
 }
 
-void ClockUI::renderSubClockPanchang(const ThemeColors &colors) {
-    // Clear sub-clock region below time digits inside main card
-    if (_showSideMetrics) {
-        _lcd.fillRect(40, 285, 480, 80, colors.cardBg);
-    } else {
-        _lcd.fillRect(30, 285, 740, 80, colors.cardBg);
-    }
+static bool s_analogDialRedrawn = false;
 
-    if (_currentFont == ClockFont::GUJARATI_BALOO) {
-        // Calculate astronomical Amanta Panchang for current date
-        GujaratiCalendarInfo panchang = GujaratiCalendar::calculate(
-            _timeService.getYear(), _timeService.getMonth(), _timeService.getDay());
+void ClockUI::renderAnalogDialStatic(const ThemeColors &colors, int cx, int cy, int radius) {
+    // 1. Clear dial disc on screen
+    _lcd.fillCircle(cx, cy, radius, colors.cardBg);
 
-        uint8_t mIdx = panchang.gujMonthIndex % 12;
-        uint8_t pIdx = panchang.isSud ? 0 : 1;
-        uint8_t tIdx = panchang.tithiNameIndex;
-        if (tIdx > 15) tIdx = 15;
+    // 2. Dual bezel rings
+    _lcd.drawCircle(cx, cy, radius, colors.accent);
+    _lcd.drawCircle(cx, cy, radius - 1, colors.accent);
+    _lcd.drawCircle(cx, cy, radius - 2, colors.cardBorder);
 
-        int totalW = GUJ_AMANTA_MONTHS[mIdx].w + 8
-                   + GUJ_PAKSHA[pIdx].w + 8
-                   + GUJ_TITHI[tIdx].w + 12
-                   + GUJ_EXTRAS[2].w + 12   // '|'
-                   + GUJ_EXTRAS[0].w + 8;   // "વિ.સં."
+    // 3. Dial background face
+    _lcd.fillCircle(cx, cy, radius - 3, colors.cardBg);
 
-        char vsBuf[12];
-        snprintf(vsBuf, sizeof(vsBuf), "%d", panchang.vikramSamvat);
-        for (int i = 0; vsBuf[i] != '\0'; ++i) {
-            int d = vsBuf[i] - '0';
-            if (d >= 0 && d <= 9) totalW += GUJ_DIGITS[d].w + 1;
+    // 4. Subtle inner track ring
+    _lcd.drawCircle(cx, cy, radius - 16, scaleColor(colors.cardBorder, 0.7f));
+
+    // 5. 60 Minute & Hour Ticks
+    for (int m = 0; m < 60; ++m) {
+        float rad = m * (3.14159265f / 30.0f);
+        float s = sinf(rad);
+        float c = cosf(rad);
+
+        if (m % 5 == 0) {
+            // Hour indices
+            bool isCardinal = (m % 15 == 0);
+            int rIn = isCardinal ? (radius - 15) : (radius - 11);
+            int rOut = radius - 4;
+            uint32_t tickColor = isCardinal ? colors.accent : colors.textPrimary;
+
+            int x0 = cx + (int)roundf(rIn * s);
+            int y0 = cy - (int)roundf(rIn * c);
+            int x1 = cx + (int)roundf(rOut * s);
+            int y1 = cy - (int)roundf(rOut * c);
+
+            _lcd.drawLine(x0, y0, x1, y1, tickColor);
+            if (isCardinal) {
+                // Draw 2px wide accent baton
+                _lcd.drawLine(x0 + (int)roundf(c), y0 + (int)roundf(s), x1 + (int)roundf(c), y1 + (int)roundf(s), tickColor);
+            }
+        } else {
+            // Minor minute ticks
+            int rIn = radius - 7;
+            int rOut = radius - 4;
+            int x0 = cx + (int)roundf(rIn * s);
+            int y0 = cy - (int)roundf(rIn * c);
+            int x1 = cx + (int)roundf(rOut * s);
+            int y1 = cy - (int)roundf(rOut * c);
+            _lcd.drawLine(x0, y0, x1, y1, scaleColor(colors.textSecondary, 0.5f));
         }
-
-        // Centered directly below the clock numerals and stacked seconds:
-        // Clock center is at x=275 when metrics visible, or x=400 when metrics hidden.
-        int targetCenterX = _showSideMetrics ? 275 : 400;
-        int curX = targetCenterX - (totalW / 2);
-        int curY = 295;
-
-        // Subtle pill container directly below the clock
-        _lcd.fillRoundRect(curX - 12, curY - 5, totalW + 24, 42, 10, colors.barBg);
-        _lcd.drawRoundRect(curX - 12, curY - 5, totalW + 24, 42, 10, colors.cardBorder);
-
-        // Amanta Month (e.g. કાર્તક)
-        curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_AMANTA_MONTHS[mIdx], colors.accent, colors.barBg) + 8;
-        // Paksha (સુદ / વદ)
-        curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_PAKSHA[pIdx], colors.textPrimary, colors.barBg) + 8;
-        // Tithi name (એકમ .. પૂનમ / અમાસ)
-        curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_TITHI[tIdx], colors.textPrimary, colors.barBg) + 12;
-        // Separator '|'
-        curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_EXTRAS[2], colors.accent, colors.barBg) + 12;
-        // Prefix "વિ.સં."
-        curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_EXTRAS[0], colors.textSecondary, colors.barBg) + 8;
-        // Vikram Samvat Year (e.g. ૨૦૮૩)
-        curX += GujaratiRenderer::drawNumber(_lcd, curX, curY, panchang.vikramSamvat, colors.textPrimary, colors.barBg);
     }
+
+    // 6. Cardinal Numerals (12, 3, 6, 9)
+    int rNum = radius - 28;
+    _lcd.setFont(&fonts::FreeSansBold12pt7b);
+    _lcd.setTextDatum(textdatum_t::middle_center);
+    _lcd.setTextColor(colors.accent, colors.cardBg);
+    _lcd.drawString("12", cx, cy - rNum);
+    _lcd.drawString("3", cx + rNum, cy);
+    _lcd.drawString("6", cx, cy + rNum);
+    _lcd.drawString("9", cx - rNum, cy);
+
+    s_analogDialRedrawn = true;
+}
+
+void ClockUI::renderAnalogHands(const ThemeColors &colors, int cx, int cy, int radius) {
+    static float s_lastSecAngle = -1.0f;
+    static float s_lastMinAngle = -1.0f;
+    static float s_lastHourAngle = -1.0f;
+    static int s_lastCx = -1;
+    static int s_lastCy = -1;
+    static int s_lastRadius = -1;
+
+    // Proportional hand dimensions scaled to dynamic radius
+    const float hourLen = roundf(radius * 0.52f);
+    const float minLen = roundf(radius * 0.72f);
+    const float secLen = roundf(radius * 0.78f);
+    const float secTailLen = roundf(radius * 0.20f);
+
+    if (s_analogDialRedrawn || s_lastCx != cx || s_lastCy != cy || s_lastRadius != radius) {
+        s_lastSecAngle = -1.0f;
+        s_lastMinAngle = -1.0f;
+        s_lastHourAngle = -1.0f;
+        s_lastCx = cx;
+        s_lastCy = cy;
+        s_lastRadius = radius;
+        s_analogDialRedrawn = false;
+    }
+
+    int sec = _timeService.getSecond();
+    int min = _timeService.getMinute();
+    int hour = _timeService.getHour();
+
+    float secAngle = sec * (3.14159265f / 30.0f);
+    float minAngle = (min + sec / 60.0f) * (3.14159265f / 30.0f);
+    float hourAngle = ((hour % 12) + min / 60.0f + sec / 3600.0f) * (3.14159265f / 6.0f);
+
+    // 1. Erase old hands with cardBg
+    if (s_lastSecAngle >= 0.0f) {
+        float oldSecSin = sinf(s_lastSecAngle);
+        float oldSecCos = cosf(s_lastSecAngle);
+        int oldTipX = cx + (int)roundf(secLen * oldSecSin);
+        int oldTipY = cy - (int)roundf(secLen * oldSecCos);
+        int oldTailX = cx - (int)roundf(secTailLen * oldSecSin);
+        int oldTailY = cy + (int)roundf(secTailLen * oldSecCos);
+        int oldPipX = cx - (int)roundf((secTailLen * 0.65f) * oldSecSin);
+        int oldPipY = cy + (int)roundf((secTailLen * 0.65f) * oldSecCos);
+
+        _lcd.drawLine(oldTailX, oldTailY, oldTipX, oldTipY, colors.cardBg);
+        _lcd.fillCircle(oldPipX, oldPipY, 3, colors.cardBg);
+    }
+
+    if (s_lastMinAngle >= 0.0f) {
+        float oldMinSin = sinf(s_lastMinAngle);
+        float oldMinCos = cosf(s_lastMinAngle);
+        int oldMinTipX = cx + (int)roundf(minLen * oldMinSin);
+        int oldMinTipY = cy - (int)roundf(minLen * oldMinCos);
+        int bx1 = cx + (int)roundf(3.0f * oldMinCos);
+        int by1 = cy + (int)roundf(3.0f * oldMinSin);
+        int bx2 = cx - (int)roundf(3.0f * oldMinCos);
+        int by2 = cy - (int)roundf(3.0f * oldMinSin);
+        _lcd.fillTriangle(bx1, by1, bx2, by2, oldMinTipX, oldMinTipY, colors.cardBg);
+    }
+
+    if (s_lastHourAngle >= 0.0f) {
+        float oldHrSin = sinf(s_lastHourAngle);
+        float oldHrCos = cosf(s_lastHourAngle);
+        int oldHrTipX = cx + (int)roundf(hourLen * oldHrSin);
+        int oldHrTipY = cy - (int)roundf(hourLen * oldHrCos);
+        int bx1 = cx + (int)roundf(4.0f * oldHrCos);
+        int by1 = cy + (int)roundf(4.0f * oldHrSin);
+        int bx2 = cx - (int)roundf(4.0f * oldHrCos);
+        int by2 = cy - (int)roundf(4.0f * oldHrSin);
+        _lcd.fillTriangle(bx1, by1, bx2, by2, oldHrTipX, oldHrTipY, colors.cardBg);
+    }
+
+    // 2. Draw Hour Hand (Tapered Sword with Accent Spine)
+    float hrSin = sinf(hourAngle);
+    float hrCos = cosf(hourAngle);
+    int hrTipX = cx + (int)roundf(hourLen * hrSin);
+    int hrTipY = cy - (int)roundf(hourLen * hrCos);
+    int hbx1 = cx + (int)roundf(4.0f * hrCos);
+    int hby1 = cy + (int)roundf(4.0f * hrSin);
+    int hbx2 = cx - (int)roundf(4.0f * hrCos);
+    int hby2 = cy - (int)roundf(4.0f * hrSin);
+    _lcd.fillTriangle(hbx1, hby1, hbx2, hby2, hrTipX, hrTipY, colors.textPrimary);
+    _lcd.drawLine(cx, cy, hrTipX, hrTipY, colors.accent);
+
+    // 3. Draw Minute Hand (Sleek Sword with Subtle Spine)
+    float minSin = sinf(minAngle);
+    float minCos = cosf(minAngle);
+    int minTipX = cx + (int)roundf(minLen * minSin);
+    int minTipY = cy - (int)roundf(minLen * minCos);
+    int mbx1 = cx + (int)roundf(3.0f * minCos);
+    int mby1 = cy + (int)roundf(3.0f * minSin);
+    int mbx2 = cx - (int)roundf(3.0f * minCos);
+    int mby2 = cy - (int)roundf(3.0f * minSin);
+    _lcd.fillTriangle(mbx1, mby1, mbx2, mby2, minTipX, minTipY, colors.textPrimary);
+    _lcd.drawLine(cx, cy, minTipX, minTipY, colors.cardBorder);
+
+    // 4. Draw Second Hand (Vibrant Needle with Pip Counterweight)
+    float secSin = sinf(secAngle);
+    float secCos = cosf(secAngle);
+    int secTipX = cx + (int)roundf(secLen * secSin);
+    int secTipY = cy - (int)roundf(secLen * secCos);
+    int secTailX = cx - (int)roundf(secTailLen * secSin);
+    int secTailY = cy + (int)roundf(secTailLen * secCos);
+    int secPipX = cx - (int)roundf((secTailLen * 0.65f) * secSin);
+    int secPipY = cy + (int)roundf((secTailLen * 0.65f) * secCos);
+
+    uint32_t secColor = colors.accent;
+    _lcd.drawLine(secTailX, secTailY, secTipX, secTipY, secColor);
+    _lcd.fillCircle(secPipX, secPipY, 3, secColor);
+
+    // 5. Metallic Center Pin / Cap
+    _lcd.fillCircle(cx, cy, 6, colors.accent);
+    _lcd.drawCircle(cx, cy, 6, colors.textPrimary);
+    _lcd.fillCircle(cx, cy, 2, colors.cardBg);
+
+    // Save positions for erase next frame
+    s_lastSecAngle = secAngle;
+    s_lastMinAngle = minAngle;
+    s_lastHourAngle = hourAngle;
+}
+
+void ClockUI::renderSubClockPanchang(const ThemeColors &colors) {
+    // ONLY display calendar details when Gujarati font is active!
+    if (_currentFont != ClockFont::GUJARATI_BALOO) {
+        return;
+    }
+
+    // Calculate astronomical Amanta Panchang for current date
+    GujaratiCalendarInfo panchang = GujaratiCalendar::calculate(
+        _timeService.getYear(), _timeService.getMonth(), _timeService.getDay());
+
+    uint8_t mIdx = panchang.gujMonthIndex % 12;
+    uint8_t pIdx = panchang.isSud ? 0 : 1;
+    uint8_t tIdx = panchang.tithiNameIndex;
+    if (tIdx > 15) tIdx = 15;
+
+    int totalW = GUJ_AMANTA_MONTHS[mIdx].w + 8
+               + GUJ_PAKSHA[pIdx].w + 8
+               + GUJ_TITHI[tIdx].w + 12
+               + GUJ_EXTRAS[2].w + 12   // '|'
+               + GUJ_EXTRAS[0].w + 8;   // "વિ.સં."
+
+    char vsBuf[12];
+    snprintf(vsBuf, sizeof(vsBuf), "%d", panchang.vikramSamvat);
+    for (int i = 0; vsBuf[i] != '\0'; ++i) {
+        int d = vsBuf[i] - '0';
+        if (d >= 0 && d <= 9) totalW += GUJ_DIGITS[d].w + 1;
+    }
+
+    // Centered directly below the clock along the exact same vertical center axis:
+    // Clock center is at x=275 when metrics visible, or x=400 when metrics hidden.
+    int targetCenterX = _showSideMetrics ? 275 : 400;
+    int curX = targetCenterX - (totalW / 2);
+    int curY = 336; // Pill top is at curY - 5 = 331, height 42, bottom at 373 (card bottom is 380)
+
+    // Clear ONLY the pill's own bounding box on date rollover (never touches dial above)
+    _lcd.fillRoundRect(curX - 14, curY - 6, totalW + 28, 44, 10, colors.cardBg);
+
+    // Subtle pill container placed at bottom of middle block (y=331..373)
+    _lcd.fillRoundRect(curX - 12, curY - 5, totalW + 24, 42, 10, colors.barBg);
+    _lcd.drawRoundRect(curX - 12, curY - 5, totalW + 24, 42, 10, colors.cardBorder);
+
+    // Amanta Month (e.g. કાર્તક)
+    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_AMANTA_MONTHS[mIdx], colors.accent, colors.barBg) + 8;
+    // Paksha (સુદ / વદ)
+    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_PAKSHA[pIdx], colors.textPrimary, colors.barBg) + 8;
+    // Tithi name (એકમ .. પૂનમ / અમાસ)
+    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_TITHI[tIdx], colors.textPrimary, colors.barBg) + 12;
+    // Separator '|'
+    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_EXTRAS[2], colors.accent, colors.barBg) + 12;
+    // Prefix "વિ.સં."
+    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_EXTRAS[0], colors.textSecondary, colors.barBg) + 8;
+    // Vikram Samvat Year (e.g. ૨૦૮૩)
+    curX += GujaratiRenderer::drawNumber(_lcd, curX, curY, panchang.vikramSamvat, colors.textPrimary, colors.barBg);
 }
 
 void ClockUI::renderSideWidgets(const ThemeColors &colors) {
@@ -1700,7 +1993,16 @@ void ClockUI::update() {
     if (_needsFullRedraw) {
         renderStaticBackground(colors);
         renderHeader(colors);
-        renderTimeDigits(colors);
+        if (_clockMode == ClockMode::ANALOG_CLOCK) {
+            bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
+            int cx = _showSideMetrics ? 275 : 400;
+            int cy = showCalendar ? 208 : 235;
+            int radius = showCalendar ? 110 : 130;
+            renderAnalogDialStatic(colors, cx, cy, radius);
+            renderAnalogHands(colors, cx, cy, radius);
+        } else {
+            renderTimeDigits(colors);
+        }
         renderSubClockPanchang(colors);
         renderSideWidgets(colors);
         renderFooter(colors);
@@ -1717,12 +2019,24 @@ void ClockUI::update() {
 
     // 2. Minute rollover: update large digits (HH:MM)
     if (_timeService.getMinute() != _lastRenderedMinute) {
-        renderTimeDigits(colors);
+        if (_clockMode == ClockMode::DIGITAL) {
+            renderTimeDigits(colors);
+        }
     }
 
-    // 3. Live seconds update: update ONLY tiny 70x45 seconds sprite + progress bar (once per second)
+    // 3. Live seconds update: update hands or tiny sprite + progress bar (once per second)
     if (_timeService.getSecond() != _lastRenderedSecond) {
-        renderSeconds(colors);
+        if (_clockMode == ClockMode::ANALOG_CLOCK) {
+            bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
+            int cx = _showSideMetrics ? 275 : 400;
+            int cy = showCalendar ? 208 : 235;
+            int radius = showCalendar ? 110 : 130;
+            renderAnalogHands(colors, cx, cy, radius);
+            _lastRenderedSecond = _timeService.getSecond();
+            _lastRenderedMinute = _timeService.getMinute();
+        } else {
+            renderSeconds(colors);
+        }
         renderProgressBar(colors);
     }
 

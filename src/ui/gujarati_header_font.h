@@ -164,7 +164,7 @@ public:
         char buf[16];
         snprintf(buf, sizeof(buf), "%d", num);
         int curX = x;
-        for (int i = 0; buf[i] != ' '; ++i) {
+        for (int i = 0; buf[i] != '\0'; ++i) {
             int d = buf[i] - '0';
             if (d >= 0 && d <= 9) {
                 curX += drawToken(lcd, curX, y, GUJ_DIGITS[d], fgColor, bgColor) + 1;

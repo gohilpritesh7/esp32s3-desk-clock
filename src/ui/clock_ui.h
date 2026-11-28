@@ -33,6 +33,12 @@ enum class ClockFont {
     FONT_COUNT
 };
 
+enum class ClockMode {
+    DIGITAL = 0,
+    ANALOG_CLOCK,
+    MODE_COUNT
+};
+
 struct ThemeColors {
     uint32_t bg;
     uint32_t cardBg;
@@ -56,6 +62,12 @@ public:
     void cycleTheme();
     void cycleFont();
     void toggleBacklight();
+    void toggleClockMode();
+    void setClockMode(ClockMode mode);
+    ClockMode getClockMode() const { return _clockMode; }
+    void toggleDisplayRotation();
+    void setDisplayUpsideDown(bool upsideDown);
+    bool isDisplayUpsideDown() const { return _upsideDown; }
     void setSleep(bool sleep);
     bool isSleeping() const { return !_backlightOn; }
     void toggleNightMode();
@@ -75,11 +87,13 @@ private:
 
     ClockTheme _currentTheme;
     ClockFont  _currentFont;
+    ClockMode  _clockMode;
     uint8_t    _brightnessPct;
     bool _backlightOn;
     bool _nightModeActive;
     bool _needsFullRedraw;
     bool _showSideMetrics;
+    bool _upsideDown;
 
     // Overlay & Dropdown states
     bool _quickDrawerOpen;
@@ -109,6 +123,8 @@ private:
     void renderHeader(const ThemeColors &colors);
     void renderTimeDigits(const ThemeColors &colors);
     void renderSeconds(const ThemeColors &colors);
+    void renderAnalogDialStatic(const ThemeColors &colors, int cx, int cy, int radius);
+    void renderAnalogHands(const ThemeColors &colors, int cx, int cy, int radius);
     void renderSubClockPanchang(const ThemeColors &colors);
     void renderSideWidgets(const ThemeColors &colors);
     void renderSideWidgetsDynamic(const ThemeColors &colors);
