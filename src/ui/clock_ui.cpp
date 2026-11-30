@@ -1,6 +1,7 @@
 #include "clock_ui.h"
 #include "custom_fonts.h"
 #include "gujarati_header_font.h"
+#include "gujarati_hd_fonts.h"
 #include "../services/gujarati_calendar.h"
 #include <WiFi.h>
 #include <Preferences.h>
@@ -11,7 +12,7 @@ ClockUI::ClockUI(LGFX_Waveshare43 &lcd, CH422G &ioExpander, TimeService &timeSer
       _timeService(timeService),
       _secSprite(&lcd),
       _currentTheme(ClockTheme::OBSIDIAN_CYAN),
-      _currentFont(ClockFont::GUJARATI_BALOO),
+      _currentFont(ClockFont::GUJARATI_ANEK),
       _clockMode(ClockMode::DIGITAL),
       _brightnessPct(100),
       _backlightOn(true),
@@ -19,6 +20,7 @@ ClockUI::ClockUI(LGFX_Waveshare43 &lcd, CH422G &ioExpander, TimeService &timeSer
       _needsFullRedraw(true),
       _showSideMetrics(false),
       _upsideDown(false),
+      _showEnglishCalendar(false),
       _quickDrawerOpen(false),
       _settingsDashboardOpen(false),
       _activeDropdown(ActiveDropdown::NONE),
@@ -48,6 +50,22 @@ bool ClockUI::begin() {
 
     Preferences prefs;
     if (prefs.begin("clock_ui", true)) {
+        uint8_t savedTheme = prefs.getUChar("theme", static_cast<uint8_t>(_currentTheme));
+        if (savedTheme < static_cast<uint8_t>(ClockTheme::THEME_COUNT)) {
+            _currentTheme = static_cast<ClockTheme>(savedTheme);
+        }
+        uint8_t savedFont = prefs.getUChar("font", static_cast<uint8_t>(_currentFont));
+        if (savedFont < static_cast<uint8_t>(ClockFont::FONT_COUNT)) {
+            _currentFont = static_cast<ClockFont>(savedFont);
+        }
+        uint8_t savedMode = prefs.getUChar("clock_mode", static_cast<uint8_t>(_clockMode));
+        if (savedMode < static_cast<uint8_t>(ClockMode::MODE_COUNT)) {
+            _clockMode = static_cast<ClockMode>(savedMode);
+        }
+        _brightnessPct = constrain(prefs.getUChar("brightness", _brightnessPct), 10, 100);
+        _nightModeActive = (_brightnessPct <= 50);
+        _showSideMetrics = prefs.getBool("side_metrics", _showSideMetrics);
+        _showEnglishCalendar = prefs.getBool("eng_cal", _showEnglishCalendar);
         _upsideDown = prefs.getBool("upside_down", false);
         prefs.end();
     }
@@ -127,28 +145,56 @@ ThemeColors ClockUI::getThemeColors() const {
     return c;
 }
 
+void ClockUI::savePreferences() const {
+    Preferences prefs;
+    if (prefs.begin("clock_ui", false)) {
+        prefs.putUChar("theme", static_cast<uint8_t>(_currentTheme));
+        prefs.putUChar("font", static_cast<uint8_t>(_currentFont));
+        prefs.putUChar("clock_mode", static_cast<uint8_t>(_clockMode));
+        prefs.putUChar("brightness", _brightnessPct);
+        prefs.putBool("side_metrics", _showSideMetrics);
+        prefs.putBool("eng_cal", _showEnglishCalendar);
+        prefs.putBool("upside_down", _upsideDown);
+        prefs.end();
+    }
+}
+
 void ClockUI::cycleTheme() {
     int next = (static_cast<int>(_currentTheme) + 1) % static_cast<int>(ClockTheme::THEME_COUNT);
     _currentTheme = static_cast<ClockTheme>(next);
+    savePreferences();
     _needsFullRedraw = true;
 }
 
 void ClockUI::cycleFont() {
     int next = (static_cast<int>(_currentFont) + 1) % static_cast<int>(ClockFont::FONT_COUNT);
     _currentFont = static_cast<ClockFont>(next);
+    savePreferences();
     _needsFullRedraw = true;
+}
+
+const GujaratiHDFontSet &ClockUI::getGujaratiFontSet() const {
+    return (_currentFont == ClockFont::GUJARATI_ANEK) ? GUJ_HD_FONT_ANEK : GUJ_HD_FONT_BALOO;
 }
 
 void ClockUI::toggleClockMode() {
     _clockMode = (_clockMode == ClockMode::DIGITAL) ? ClockMode::ANALOG_CLOCK : ClockMode::DIGITAL;
+    savePreferences();
     _needsFullRedraw = true;
 }
 
 void ClockUI::setClockMode(ClockMode mode) {
     if (_clockMode != mode) {
         _clockMode = mode;
+        savePreferences();
         _needsFullRedraw = true;
     }
+}
+
+void ClockUI::toggleEnglishCalendar() {
+    _showEnglishCalendar = !_showEnglishCalendar;
+    savePreferences();
+    _needsFullRedraw = true;
 }
 
 void ClockUI::toggleDisplayRotation() {
@@ -159,12 +205,7 @@ void ClockUI::setDisplayUpsideDown(bool upsideDown) {
     if (_upsideDown != upsideDown) {
         _upsideDown = upsideDown;
         _lcd.setRotation(_upsideDown ? 2 : 0);
-
-        Preferences prefs;
-        if (prefs.begin("clock_ui", false)) {
-            prefs.putBool("upside_down", _upsideDown);
-            prefs.end();
-        }
+        savePreferences();
 
         _cachedStackScreenX = -1;
         _cachedStackScreenY = -1;
@@ -177,6 +218,7 @@ void ClockUI::setBrightnessPct(uint8_t pct) {
     if (_brightnessPct != pct) {
         _brightnessPct = pct;
         _nightModeActive = (_brightnessPct <= 50);
+        savePreferences();
         _needsFullRedraw = true;
     }
 }
@@ -256,9 +298,9 @@ void ClockUI::renderQuickDrawer(const ThemeColors &colors) {
     }
 
     // 2. Font quick cycle chip (x=380, y=58, w=140, h=38)
-    const char *fontNames[] = {"Modern", "Ubuntu", "Serif", "Gujarati"};
+    const char *fontNames[] = {"Modern", "Ubuntu", "Serif", "Baloo", "Anek"};
     char fBuf[32];
-    snprintf(fBuf, sizeof(fBuf), "Font: %s", fontNames[static_cast<int>(_currentFont)]);
+    snprintf(fBuf, sizeof(fBuf), "Font: %s", fontNames[static_cast<int>(_currentFont) % static_cast<int>(ClockFont::FONT_COUNT)]);
     _lcd.fillRoundRect(380, 58, 140, 38, 8, colors.barBg);
     _lcd.drawRoundRect(380, 58, 140, 38, 8, colors.cardBorder);
     _lcd.setTextDatum(textdatum_t::middle_center);
@@ -318,14 +360,13 @@ bool ClockUI::handleQuickDrawerTouch(int32_t x, int32_t y) {
             int tx = 25 + i * 88;
             if (x >= tx && x <= tx + 82) {
                 _currentTheme = static_cast<ClockTheme>(i);
+                savePreferences();
                 ThemeColors tc = getThemeColors();
                 renderStaticBackground(tc);
                 renderHeader(tc);
                 if (_clockMode == ClockMode::ANALOG_CLOCK) {
-                    bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
-                    int cx = _showSideMetrics ? 275 : 400;
-                    int cy = showCalendar ? 208 : 235;
-                    int radius = showCalendar ? 110 : 130;
+                    int cx, cy, radius;
+                    getAnalogGeometry(cx, cy, radius);
                     renderAnalogDialStatic(tc, cx, cy, radius);
                     renderAnalogHands(tc, cx, cy, radius);
                 } else {
@@ -347,10 +388,8 @@ bool ClockUI::handleQuickDrawerTouch(int32_t x, int32_t y) {
             renderStaticBackground(tc);
             renderHeader(tc);
             if (_clockMode == ClockMode::ANALOG_CLOCK) {
-                bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
-                int cx = _showSideMetrics ? 275 : 400;
-                int cy = showCalendar ? 208 : 235;
-                int radius = showCalendar ? 110 : 130;
+                int cx, cy, radius;
+                getAnalogGeometry(cx, cy, radius);
                 renderAnalogDialStatic(tc, cx, cy, radius);
                 renderAnalogHands(tc, cx, cy, radius);
             } else {
@@ -370,10 +409,8 @@ bool ClockUI::handleQuickDrawerTouch(int32_t x, int32_t y) {
             renderStaticBackground(tc);
             renderHeader(tc);
             if (_clockMode == ClockMode::ANALOG_CLOCK) {
-                bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
-                int cx = _showSideMetrics ? 275 : 400;
-                int cy = showCalendar ? 208 : 235;
-                int radius = showCalendar ? 110 : 130;
+                int cx, cy, radius;
+                getAnalogGeometry(cx, cy, radius);
                 renderAnalogDialStatic(tc, cx, cy, radius);
                 renderAnalogHands(tc, cx, cy, radius);
             } else {
@@ -411,6 +448,7 @@ void ClockUI::openSettingsDashboard() {
 }
 
 void ClockUI::closeSettingsDashboard() {
+    savePreferences();
     _settingsDashboardOpen = false;
     _activeDropdown = ActiveDropdown::NONE;
     _settingsSubPage = SettingsSubPage::MAIN;
@@ -445,14 +483,14 @@ void ClockUI::renderDropdownOverlay(const ThemeColors &colors) {
             }
         }
     } else if (_activeDropdown == ActiveDropdown::FONT) {
-        // Floating dropdown menu for 4 fonts at x=455, y=114, w=255, h=172
-        int mx = 455, my = 114, mw = 255, mh = 172;
+        // Floating dropdown menu for 5 fonts at x=455, y=114, w=255, h=212
+        int mx = 455, my = 114, mw = 255, mh = 212;
         _lcd.fillRoundRect(mx, my, mw, mh, 10, colors.cardBg);
         _lcd.drawRoundRect(mx, my, mw, mh, 10, colors.accent);
         _lcd.drawRoundRect(mx + 1, my + 1, mw - 2, mh - 2, 9, colors.cardBorder);
 
-        const char *fOpts[] = {"Modern Sans", "Tech Ubuntu", "Classic Serif", "Gujarati Baloo"};
-        for (int i = 0; i < 4; ++i) {
+        const char *fOpts[] = {"Modern Sans", "Tech Ubuntu", "Classic Serif", "Gujarati Baloo", "Gujarati Anek"};
+        for (int i = 0; i < 5; ++i) {
             int iy = my + 6 + i * 40;
             bool sel = (static_cast<int>(_currentFont) == i);
             if (sel) {
@@ -480,6 +518,7 @@ bool ClockUI::handleDropdownTouch(int32_t x, int32_t y) {
             int idx = (y - (my + 6)) / 40;
             if (idx >= 0 && idx < 4) {
                 _currentTheme = static_cast<ClockTheme>(idx);
+                savePreferences();
                 _needsFullRedraw = true;
                 _activeDropdown = ActiveDropdown::NONE;
                 renderSettingsDashboard(getThemeColors());
@@ -487,11 +526,12 @@ bool ClockUI::handleDropdownTouch(int32_t x, int32_t y) {
             }
         }
     } else if (_activeDropdown == ActiveDropdown::FONT) {
-        int mx = 455, my = 114, mw = 255, mh = 172;
+        int mx = 455, my = 114, mw = 255, mh = 212;
         if (x >= mx && x <= mx + mw && y >= my && y <= my + mh) {
             int idx = (y - (my + 6)) / 40;
-            if (idx >= 0 && idx < 4) {
+            if (idx >= 0 && idx < 5) {
                 _currentFont = static_cast<ClockFont>(idx);
+                savePreferences();
                 _needsFullRedraw = true;
                 _activeDropdown = ActiveDropdown::NONE;
                 renderSettingsDashboard(getThemeColors());
@@ -932,8 +972,8 @@ void ClockUI::renderSettingsDashboard(const ThemeColors &colors) {
     _lcd.drawString("FONT:", 390, 93);
 
     // Font Dropdown Pill
-    const char *fontNames[] = {"Modern Sans", "Tech Ubuntu", "Classic Serif", "Gujarati Baloo"};
-    const char *curFontStr = fontNames[static_cast<int>(_currentFont) % 4];
+    const char *fontNames[] = {"Modern Sans", "Tech Ubuntu", "Classic Serif", "Gujarati Baloo", "Gujarati Anek"};
+    const char *curFontStr = fontNames[static_cast<int>(_currentFont) % static_cast<int>(ClockFont::FONT_COUNT)];
     _lcd.fillRoundRect(455, 74, 255, 38, 8, colors.barBg);
     _lcd.drawRoundRect(455, 74, 255, 38, 8, colors.accent);
     _lcd.setTextDatum(textdatum_t::middle_left);
@@ -1135,6 +1175,7 @@ bool ClockUI::handleSettingsDashboardTouch(int32_t x, int32_t y) {
     // 8. Clock Metrics Toggle (x=390..565, y=115..170)
     if (x >= 390 && x <= 565 && y >= 115 && y <= 170) {
         _showSideMetrics = !_showSideMetrics;
+        savePreferences();
         _needsFullRedraw = true;
         renderSettingsDashboard(getThemeColors());
         return true;
@@ -1252,7 +1293,14 @@ void ClockUI::handleTouchRelease(int32_t x, int32_t y) {
         return;
     }
 
-    // C. Normal tap on screen -> cycle theme if it wasn't a swipe
+    // C. Bottom Calendar Toggle button in English mode (x=505..602, y=422..470)
+    if (!isGujaratiFont() && absDeltaY < 40 && absDeltaX < 40 &&
+        x >= 505 && x <= 602 && y >= 422 && y <= 470) {
+        toggleEnglishCalendar();
+        return;
+    }
+
+    // D. Normal tap on screen -> cycle theme if it wasn't a swipe
     if (absDeltaY < 40 && absDeltaX < 40) {
         Serial.printf("[CLOCK_UI] Screen tap detected (dx=%ld, dy=%ld) -> Cycling theme\n", (long)absDeltaX, (long)absDeltaY);
         cycleTheme();
@@ -1261,6 +1309,22 @@ void ClockUI::handleTouchRelease(int32_t x, int32_t y) {
 
 void ClockUI::handleTouch(int32_t touchX, int32_t touchY) {
     handleTouchRelease(touchX, touchY);
+}
+
+void ClockUI::getAnalogGeometry(int &cx, int &cy, int &radius) const {
+    if (isGujaratiFont()) {
+        cx = 624;
+        cy = 235;
+        radius = 114;
+    } else if (_showEnglishCalendar) {
+        cx = 648;
+        cy = 235;
+        radius = 104;
+    } else {
+        cx = 522;
+        cy = 235;
+        radius = 114;
+    }
 }
 
 void ClockUI::renderStaticBackground(const ThemeColors &colors) {
@@ -1274,10 +1338,18 @@ void ClockUI::renderStaticBackground(const ThemeColors &colors) {
     _lcd.fillRoundRect(20, 90, 760, 290, 20, colors.cardBg);
     _lcd.drawRoundRect(20, 90, 760, 290, 20, colors.cardBorder);
 
-    // Right-side Status & Telemetry Widget Card (x=530..755, y=110..360) - ONLY if metrics visible
-    if (_showSideMetrics) {
-        _lcd.fillRoundRect(530, 110, 225, 250, 14, colors.barBg);
-        _lcd.drawRoundRect(530, 110, 225, 250, 14, colors.cardBorder);
+    if (isGujaratiFont()) {
+        // v2 Gujarati 3-card layout: Date (x=30..242) | Tithi (x=254..466) | Clock (x=478..770)
+        _lcd.fillRoundRect(478, 102, 292, 266, 14, colors.cardBg);
+        _lcd.drawRoundRect(478, 102, 292, 266, 14, colors.cardBorder);
+    } else if (_showEnglishCalendar) {
+        // English 3-card layout: Date (x=30..226) | Calendar (x=238..514) | Clock (x=526..770)
+        _lcd.fillRoundRect(526, 102, 244, 266, 14, colors.cardBg);
+        _lcd.drawRoundRect(526, 102, 244, 266, 14, colors.cardBorder);
+    } else {
+        // English 2-card default layout: Date (x=30..260) | Clock (x=274..770)
+        _lcd.fillRoundRect(274, 102, 496, 266, 14, colors.cardBg);
+        _lcd.drawRoundRect(274, 102, 496, 266, 14, colors.cardBorder);
     }
 
     // Bottom Footer Card
@@ -1342,9 +1414,10 @@ void ClockUI::renderHeader(const ThemeColors &colors) {
     // Left: Day & Date / Gujarati Panchang Header Card
     _lcd.fillRect(30, 20, 360, 50, colors.cardBg);
 
-    if (_currentFont == ClockFont::GUJARATI_BALOO) {
+    if (isGujaratiFont()) {
         // Native Gujarati Header: Day of week + Gregorian Date in Gujarati
         // e.g.: "સોમવાર, ૧૬ નવેમ્બર ૨૦૨૬"
+        const GujaratiHDFontSet &gf = getGujaratiFontSet();
         uint8_t dow = _timeService.getDayOfWeek(); // 0=Sun..6=Sat
         if (dow > 6) dow = 0;
         uint8_t gMonth = _timeService.getMonth();  // 1..12
@@ -1352,17 +1425,17 @@ void ClockUI::renderHeader(const ThemeColors &colors) {
         if (gMonth > 12) gMonth = 12;
 
         int curX = 35;
-        int curY = 28; // Centered vertically in header card (y=15..75, card height 60px)
+        int curY = 23; // Centered vertically in header card (y=15..75, card height 60px)
         // 1. Day of week
-        curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_DAYS[dow], colors.accent, colors.cardBg) + 3;
+        curX += GujaratiHDRenderer::drawToken(_lcd, curX, curY, gf.days[dow], colors.accent, colors.cardBg) + 2;
         // Comma
-        curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_EXTRAS[1], colors.accent, colors.cardBg) + 8;
+        curX += GujaratiHDRenderer::drawToken(_lcd, curX, curY, gf.extras[1], colors.accent, colors.cardBg) + 6;
         // Day of month
-        curX += GujaratiRenderer::drawNumber(_lcd, curX, curY, _timeService.getDay(), colors.textPrimary, colors.cardBg) + 8;
+        curX += GujaratiHDRenderer::drawNumber(_lcd, curX, curY, gf.digitsSm, _timeService.getDay(), 1, colors.textPrimary, colors.cardBg) + 6;
         // Gregorian Month
-        curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_GREG_MONTHS[gMonth - 1], colors.textPrimary, colors.cardBg) + 8;
+        curX += GujaratiHDRenderer::drawToken(_lcd, curX, curY, gf.gregMonths[gMonth - 1], colors.textPrimary, colors.cardBg) + 6;
         // Gregorian Year
-        curX += GujaratiRenderer::drawNumber(_lcd, curX, curY, _timeService.getYear(), colors.textPrimary, colors.cardBg);
+        curX += GujaratiHDRenderer::drawNumber(_lcd, curX, curY, gf.digitsSm, _timeService.getYear(), 1, colors.textPrimary, colors.cardBg);
     } else {
         char dateStr[64];
         _timeService.getDateString(dateStr, sizeof(dateStr));
@@ -1399,10 +1472,58 @@ void ClockUI::renderHeader(const ThemeColors &colors) {
 }
 
 void ClockUI::renderTimeDigits(const ThemeColors &colors) {
+    if (isGujaratiFont()) {
+        // v2 Gujarati HD Digital Clock inside right-side Clock Card (x=478..770, y=102..368, cx=624)
+        const GujaratiHDFontSet &gf = getGujaratiFontSet();
+        _lcd.fillRoundRect(480, 104, 288, 262, 12, colors.cardBg);
+
+        // 1. Kathiyawadi Phase at top (HD 4-bit anti-aliased)
+        int phaseIdx = _timeService.getKathiyawadiPhaseChar()[0] - 'A';
+        if (phaseIdx < 0 || phaseIdx > 7) phaseIdx = 0;
+        int phaX = 624 - (gf.phases[phaseIdx].w / 2);
+        GujaratiHDRenderer::drawToken(_lcd, phaX, 114, gf.phases[phaseIdx], colors.accent, colors.cardBg);
+
+        // 2. Horizontal HH:MM like v1 (HD 4-bit anti-aliased)
+        GujaratiHDRenderer::drawTime(_lcd, 624, 198, gf.clock, _timeService.getHour12(), _timeService.getMinute(), 3, colors.textPrimary, colors.cardBg);
+
+        // 3. Cache seconds sprite position centered below HH:MM
+        _cachedStackScreenX = 624 - 35;
+        _cachedStackScreenY = 302;
+
+        // Draw initial HD seconds via _secSprite
+        renderSeconds(colors);
+
+        _lastRenderedMinute = _timeService.getMinute();
+        return;
+    }
+
     char timeStr[16];
     _timeService.getTimeString(timeStr, sizeof(timeStr), false, true); // HH:MM in 12h format
 
-    // Baseline within 150px tall region (y=115..265)
+    if (_showEnglishCalendar) {
+        // 3-card English mode: compact Digital Clock inside right Card 3 (x=526..770, cx=648)
+        _lcd.fillRoundRect(528, 104, 240, 262, 12, colors.cardBg);
+
+        _lcd.setFont(&fonts::FreeSansBold12pt7b);
+        _lcd.setTextDatum(textdatum_t::middle_center);
+        _lcd.setTextColor(colors.accent, colors.cardBg);
+        _lcd.drawString(_timeService.getAmPmStr(), 648, 134);
+
+        _lcd.setFont(&fonts::DejaVu72);
+        _lcd.setTextSize(1);
+        _lcd.setTextDatum(textdatum_t::middle_center);
+        _lcd.setTextColor(colors.textPrimary, colors.cardBg);
+        _lcd.drawString(timeStr, 648, 226);
+
+        _cachedStackScreenX = 648 - 35;
+        _cachedStackScreenY = 302;
+        renderSeconds(colors);
+
+        _lastRenderedMinute = _timeService.getMinute();
+        return;
+    }
+
+    // 2-card English default mode: Large 110pt HH:MM + AM/PM + SS inside right Card 2 (x=274..770, cx=522)
     int baselineY = 118;
 
     const GFXfont *timeFont = &DejaVuSansBold110;
@@ -1417,12 +1538,6 @@ void ClockUI::renderTimeDigits(const ThemeColors &colors) {
         case ClockFont::CLASSIC_SERIF:
             timeFont = &SerifBold110;
             ampmFont = &SerifBold34;
-            break;
-        case ClockFont::GUJARATI_BALOO:
-            timeFont = &BalooGuj110;
-            ampmFont = &BalooGuj34;
-            // In BalooGuj34: Traditional Kathiyawadi phases ('A'..'H')
-            ampmStr = _timeService.getKathiyawadiPhaseChar();
             break;
         case ClockFont::MODERN_SANS:
         default:
@@ -1440,55 +1555,45 @@ void ClockUI::renderTimeDigits(const ThemeColors &colors) {
 
     char secStr[8];
     snprintf(secStr, sizeof(secStr), "%02d", _timeService.getSecond());
-    if (_currentFont == ClockFont::GUJARATI_BALOO) {
-        _lcd.setFont(&BalooGuj40);
-    } else {
-        _lcd.setFont(&fonts::DejaVu40);
-    }
+    _lcd.setFont(&fonts::DejaVu40);
     int secW = _lcd.textWidth(secStr);
 
     int stackW = (ampmW > secW) ? ampmW : secW;
     int totalClockW = timeW + 16 + stackW;
 
-    // Direct draw region on LCD framebuffer:
-    // When metrics OFF: pushX = 155 (Center on screen = 155 + 245 = 400, exact screen center)
-    // When metrics ON:  pushX = 30  (Center on screen = 30 + 245 = 275, exact left area center)
-    int pushX = _showSideMetrics ? 30 : 155;
+    // Centered inside right Clock Card (x=274..770, cx=522): pushX + 245 = 522
+    int pushX = 277;
     int startX = 245 - (totalClockW / 2);
     if (startX < 0) startX = 0;
 
-    // Clear clock digits region directly on display (eliminates 147 KB PSRAM-to-PSRAM copy!)
-    _lcd.fillRect(pushX, 115, 490, 150, colors.cardBg);
+    // Clear clock digits region directly inside Card 2
+    _lcd.fillRect(pushX, 160, 490, 150, colors.cardBg);
 
     // 1. Draw Large 110pt Time Digits directly to display
     _lcd.setFont(timeFont);
     _lcd.setTextSize(1);
     _lcd.setTextDatum(textdatum_t::baseline_left);
     _lcd.setTextColor(colors.textPrimary, colors.cardBg);
-    _lcd.drawString(timeStr, pushX + startX, 115 + baselineY);
+    _lcd.drawString(timeStr, pushX + startX, 160 + baselineY);
 
-    // 2. Draw Stacked AM/PM / Phase directly to display
+    // 2. Draw Stacked AM/PM directly to display
     int stackX = startX + timeW + 16;
     _lcd.setFont(ampmFont);
     _lcd.setTextSize(1);
     _lcd.setTextDatum(textdatum_t::baseline_left);
     _lcd.setTextColor(colors.accent, colors.cardBg);
-    _lcd.drawString(ampmStr, pushX + stackX, 115 + baselineY - 48);
+    _lcd.drawString(ampmStr, pushX + stackX, 160 + baselineY - 48);
 
     // 3. Draw Live Seconds in stack directly to display
-    if (_currentFont == ClockFont::GUJARATI_BALOO) {
-        _lcd.setFont(&BalooGuj40);
-    } else {
-        _lcd.setFont(&fonts::DejaVu40);
-    }
+    _lcd.setFont(&fonts::DejaVu40);
     _lcd.setTextSize(1);
     _lcd.setTextDatum(textdatum_t::baseline_left);
     _lcd.setTextColor(colors.textSecondary, colors.cardBg);
-    _lcd.drawString(secStr, pushX + stackX, 115 + baselineY);
+    _lcd.drawString(secStr, pushX + stackX, 160 + baselineY);
 
     // Cache screen coordinates of the seconds stack for fast _secSprite updates
     _cachedStackScreenX = pushX + stackX;
-    _cachedStackScreenY = 115 + (baselineY - 35); // top of 40pt glyphs
+    _cachedStackScreenY = 160 + (baselineY - 35); // top of 40pt glyphs
 
     _lastRenderedMinute = _timeService.getMinute();
     // Note: _lastRenderedSecond is NOT updated here so second 0 is not masked for live seconds & bar!
@@ -1506,15 +1611,31 @@ void ClockUI::renderSeconds(const ThemeColors &colors) {
     snprintf(secStr, sizeof(secStr), "%02d", _timeService.getSecond());
 
     _secSprite.fillSprite(colors.cardBg);
-    if (_currentFont == ClockFont::GUJARATI_BALOO) {
-        _secSprite.setFont(&BalooGuj40);
+    if (isGujaratiFont()) {
+        const GujaratiHDFontSet &gf = getGujaratiFontSet();
+        int sec = _timeService.getSecond();
+        int d1 = (sec / 10) % 10;
+        int d2 = sec % 10;
+        int gap = 4;
+        int totalW = gf.digitsSec[d1].w + gap + gf.digitsSec[d2].w;
+        int sx = (70 - totalW) / 2;
+        lgfx::rgb888_t pal[16];
+        GujaratiHDRenderer::buildPalette(colors.textSecondary, colors.cardBg, pal);
+        _secSprite.pushImage(sx, 5, gf.digitsSec[d1].w, gf.digitsSec[d1].h, gf.digitsSec[d1].bitmap, lgfx::color_depth_t::palette_4bit, pal);
+        _secSprite.pushImage(sx + gf.digitsSec[d1].w + gap, 5, gf.digitsSec[d2].w, gf.digitsSec[d2].h, gf.digitsSec[d2].bitmap, lgfx::color_depth_t::palette_4bit, pal);
+    } else if (_showEnglishCalendar) {
+        _secSprite.setFont(&fonts::DejaVu40);
+        _secSprite.setTextSize(1);
+        _secSprite.setTextDatum(textdatum_t::middle_center);
+        _secSprite.setTextColor(colors.textSecondary, colors.cardBg);
+        _secSprite.drawString(secStr, 35, 22);
     } else {
         _secSprite.setFont(&fonts::DejaVu40);
+        _secSprite.setTextSize(1);
+        _secSprite.setTextDatum(textdatum_t::baseline_left);
+        _secSprite.setTextColor(colors.textSecondary, colors.cardBg);
+        _secSprite.drawString(secStr, 0, 35);
     }
-    _secSprite.setTextSize(1);
-    _secSprite.setTextDatum(textdatum_t::baseline_left);
-    _secSprite.setTextColor(colors.textSecondary, colors.cardBg);
-    _secSprite.drawString(secStr, 0, 35);
 
     // Push tiny sprite directly over the seconds position on screen
     _secSprite.pushSprite(_cachedStackScreenX, _cachedStackScreenY);
@@ -1708,62 +1829,232 @@ void ClockUI::renderAnalogHands(const ThemeColors &colors, int cx, int cy, int r
 }
 
 void ClockUI::renderSubClockPanchang(const ThemeColors &colors) {
-    // ONLY display calendar details when Gujarati font is active!
-    if (_currentFont != ClockFont::GUJARATI_BALOO) {
+    if (!isGujaratiFont()) {
+        // English Mode:
+        //   2-card default: Card 1 (Date, x=30..260, w=230, cx=145) | Card 2 (Clock)
+        //   3-card w/ CAL:  Card 1 (Date, x=30..242, w=212, cx=136) | Card 2 (Calendar Grid, x=254..466, w=212, cx=360) | Card 3 (Clock)
+        static const char *ENG_MONTHS[12] = {
+            "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+            "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"
+        };
+        static const char *ENG_MONTHS_SHORT[12] = {
+            "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+            "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
+        };
+        static const char *ENG_DAYS[7] = {
+            "SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"
+        };
+
+        uint16_t year = _timeService.getYear();
+        uint8_t month = _timeService.getMonth();
+        if (month < 1) month = 1;
+        if (month > 12) month = 12;
+        uint8_t day = _timeService.getDay();
+        if (day < 1) day = 1;
+        uint8_t dow = _timeService.getDayOfWeek();
+        if (dow > 6) dow = 0;
+
+        int c1W = _showEnglishCalendar ? 196 : 230;
+        int c1Cx = 30 + (c1W / 2);
+
+        _lcd.fillRoundRect(30, 102, c1W, 266, 14, colors.barBg);
+        _lcd.drawRoundRect(30, 102, c1W, 266, 14, colors.cardBorder);
+
+        // Top: Month + Year
+        char mYrBuf[24];
+        snprintf(mYrBuf, sizeof(mYrBuf), "%s %u",
+                 (_showEnglishCalendar && strlen(ENG_MONTHS[month - 1]) > 7) ? ENG_MONTHS_SHORT[month - 1] : ENG_MONTHS[month - 1],
+                 year);
+        _lcd.setFont(&fonts::FreeSansBold9pt7b);
+        _lcd.setTextDatum(textdatum_t::middle_center);
+        _lcd.setTextColor(colors.accent, colors.barBg);
+        _lcd.drawString(mYrBuf, c1Cx, 128);
+
+        // Middle: Big Date Number in selected English 110pt font
+        const GFXfont *dateFont = &DejaVuSansBold110;
+        if (_currentFont == ClockFont::TECH_UBUNTU) dateFont = &UbuntuBold110;
+        else if (_currentFont == ClockFont::CLASSIC_SERIF) dateFont = &SerifBold110;
+
+        char dayBuf[8];
+        snprintf(dayBuf, sizeof(dayBuf), "%u", day);
+        _lcd.setFont(dateFont);
+        _lcd.setTextDatum(textdatum_t::middle_center);
+        _lcd.setTextColor(colors.textPrimary, colors.barBg);
+        _lcd.drawString(dayBuf, c1Cx, 234);
+
+        // Bottom: Day of week
+        _lcd.setFont((strlen(ENG_DAYS[dow]) > 8 && _showEnglishCalendar) ? &fonts::FreeSansBold9pt7b : &fonts::FreeSansBold12pt7b);
+        _lcd.setTextDatum(textdatum_t::middle_center);
+        _lcd.setTextColor(colors.textPrimary, colors.barBg);
+        _lcd.drawString(ENG_DAYS[dow], c1Cx, 338);
+
+        if (_showEnglishCalendar) {
+            // Card 2: Wide Monthly Calendar Grid (x=238..514, y=102..368, w=276, h=266, cx=376)
+            _lcd.fillRoundRect(238, 102, 276, 266, 14, colors.barBg);
+            _lcd.drawRoundRect(238, 102, 276, 266, 14, colors.cardBorder);
+
+            // Header: Month Year
+            char calTitle[24];
+            snprintf(calTitle, sizeof(calTitle), "%s %u", ENG_MONTHS[month - 1], year);
+            _lcd.setFont(&fonts::FreeSansBold9pt7b);
+            _lcd.setTextDatum(textdatum_t::middle_center);
+            _lcd.setTextColor(colors.accent, colors.barBg);
+            _lcd.drawString(calTitle, 376, 120);
+
+            // Weekday initials (7 columns x 36px = 252px, centered at 250..502)
+            static const char *WD_LETTERS[7] = {"S", "M", "T", "W", "T", "F", "S"};
+            _lcd.setFont(&fonts::FreeSansBold9pt7b);
+            for (int c = 0; c < 7; ++c) {
+                int cellCx = 250 + c * 36 + 18;
+                _lcd.setTextColor((c == 0 || c == 6) ? colors.accent : colors.textSecondary, colors.barBg);
+                _lcd.drawString(WD_LETTERS[c], cellCx, 142);
+            }
+            _lcd.drawFastHLine(250, 155, 252, colors.cardBorder);
+
+            static const uint8_t DAYS_IN_MON[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+            uint8_t maxDays = DAYS_IN_MON[month - 1];
+            if (month == 2 && ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0))) {
+                maxDays = 29;
+            }
+            int firstDow = ((int)dow - (((int)day - 1) % 7) + 7) % 7;
+
+            _lcd.setFont(&fonts::FreeSans9pt7b);
+            _lcd.setTextDatum(textdatum_t::middle_center);
+            for (uint8_t d = 1; d <= maxDays; ++d) {
+                int slot = firstDow + (d - 1);
+                int row = slot / 7;
+                int col = slot % 7;
+                if (row >= 6) break;
+                int cellCx = 250 + col * 36 + 18;
+                int cellCy = 172 + row * 31;
+
+                char dStr[4];
+                snprintf(dStr, sizeof(dStr), "%u", d);
+                if (d == day) {
+                    _lcd.fillRoundRect(cellCx - 15, cellCy - 12, 30, 24, 6, colors.accent);
+                    _lcd.setTextColor(colors.cardBg, colors.accent);
+                    _lcd.drawString(dStr, cellCx, cellCy);
+                } else {
+                    _lcd.setTextColor((col == 0 || col == 6) ? colors.textSecondary : colors.textPrimary, colors.barBg);
+                    _lcd.drawString(dStr, cellCx, cellCy);
+                }
+            }
+        }
         return;
     }
 
-    // Calculate astronomical Amanta Panchang for current date
+    const GujaratiHDFontSet &gf = getGujaratiFontSet();
+
+    // -------------------------------------------------------------------------
+    // Card 1: Gregorian Date Card (x=30..242, y=102..368, w=212, h=266, cx=136)
+    //   Top:    Month + Year in HD Gujarati (e.g. નવેમ્બર ૨૦૨૬)
+    //   Middle: Big Date number in HD Gujarati (e.g. ૨૮)
+    //   Bottom: Day of week in HD Gujarati (e.g. શનિવાર)
+    // -------------------------------------------------------------------------
+    _lcd.fillRoundRect(30, 102, 212, 266, 14, colors.barBg);
+    _lcd.drawRoundRect(30, 102, 212, 266, 14, colors.cardBorder);
+
+    uint8_t gMonth = _timeService.getMonth();
+    if (gMonth < 1) gMonth = 1;
+    if (gMonth > 12) gMonth = 12;
+
+    uint8_t dow = _timeService.getDayOfWeek();
+    if (dow > 6) dow = 0;
+
+    // Above: Gujarati Gregorian Month + Year (HD native 1:1)
+    int yrGap = 6;
+    int mW = gf.gregMonths[gMonth - 1].w + yrGap + GujaratiHDRenderer::measureNumber(gf.digitsSm, _timeService.getYear(), 1);
+    int mX = 136 - (mW / 2);
+    mX += GujaratiHDRenderer::drawToken(_lcd, mX, 114, gf.gregMonths[gMonth - 1], colors.accent, colors.barBg) + yrGap;
+    GujaratiHDRenderer::drawNumber(_lcd, mX, 114, gf.digitsSm, _timeService.getYear(), 1, colors.textSecondary, colors.barBg);
+
+    // Middle: Big Date Number (HD anti-aliased)
+    int dayW = GujaratiHDRenderer::measureNumber(gf.digitsBig, _timeService.getDay(), 6);
+    int dayX = 136 - (dayW / 2);
+    GujaratiHDRenderer::drawNumber(_lcd, dayX, 186, gf.digitsBig, _timeService.getDay(), 6, colors.textPrimary, colors.barBg);
+
+    // Below: Gujarati Day of Week (HD native 1:1)
+    int dX = 136 - (gf.days[dow].w / 2);
+    GujaratiHDRenderer::drawToken(_lcd, dX, 310, gf.days[dow], colors.textPrimary, colors.barBg);
+
+    // -------------------------------------------------------------------------
+    // Card 2: Gujarati Tithi Card (x=254..466, y=102..368, w=212, h=266, cx=360)
+    //   Top:    વિ.સં. ૨૦૮૩ (HD native 1:1)
+    //   Badge:  Special Tithi / Festival / Adhik Maas (if applicable)
+    //   Middle: Big Tithi number in HD Gujarati (e.g. ૫)
+    //   Bottom: Gujarati Month + Vad/Sud (HD native 1:1)
+    // -------------------------------------------------------------------------
     GujaratiCalendarInfo panchang = GujaratiCalendar::calculate(
         _timeService.getYear(), _timeService.getMonth(), _timeService.getDay());
 
-    uint8_t mIdx = panchang.gujMonthIndex % 12;
-    uint8_t pIdx = panchang.isSud ? 0 : 1;
-    uint8_t tIdx = panchang.tithiNameIndex;
-    if (tIdx > 15) tIdx = 15;
-
-    int totalW = GUJ_AMANTA_MONTHS[mIdx].w + 8
-               + GUJ_PAKSHA[pIdx].w + 8
-               + GUJ_TITHI[tIdx].w + 12
-               + GUJ_EXTRAS[2].w + 12   // '|'
-               + GUJ_EXTRAS[0].w + 8;   // "વિ.સં."
-
-    char vsBuf[12];
-    snprintf(vsBuf, sizeof(vsBuf), "%d", panchang.vikramSamvat);
-    for (int i = 0; vsBuf[i] != '\0'; ++i) {
-        int d = vsBuf[i] - '0';
-        if (d >= 0 && d <= 9) totalW += GUJ_DIGITS[d].w + 1;
+    int specialIdx = -1;
+    if (!panchang.isAdhikMaas) {
+        if (panchang.gujMonthIndex == 0 && panchang.isSud && panchang.tithiNumber == 1) specialIdx = 4;
+        else if (panchang.gujMonthIndex == 0 && panchang.isSud && panchang.tithiNumber == 2) specialIdx = 5;
+        else if (panchang.gujMonthIndex == 0 && panchang.isSud && panchang.tithiNumber == 5) specialIdx = 6;
+        else if (panchang.gujMonthIndex == 0 && panchang.isSud && panchang.tithiNumber == 11) specialIdx = 7;
+        else if (panchang.gujMonthIndex == 0 && panchang.isSud && panchang.tithiNumber == 15) specialIdx = 8;
+        else if (panchang.gujMonthIndex == 3 && panchang.isSud && panchang.tithiNumber == 5) specialIdx = 9;
+        else if (panchang.gujMonthIndex == 3 && !panchang.isSud && panchang.tithiNumber == 13) specialIdx = 10;
+        else if (panchang.gujMonthIndex == 4 && panchang.isSud && panchang.tithiNumber == 15) specialIdx = 11;
+        else if (panchang.gujMonthIndex == 4 && !panchang.isSud && panchang.tithiNumber == 1) specialIdx = 12;
+        else if (panchang.gujMonthIndex == 5 && panchang.isSud && panchang.tithiNumber == 9) specialIdx = 13;
+        else if (panchang.gujMonthIndex == 5 && panchang.isSud && panchang.tithiNumber == 15) specialIdx = 14;
+        else if (panchang.gujMonthIndex == 6 && panchang.isSud && panchang.tithiNumber == 3) specialIdx = 15;
+        else if (panchang.gujMonthIndex == 8 && panchang.isSud && panchang.tithiNumber == 2) specialIdx = 16;
+        else if (panchang.gujMonthIndex == 8 && panchang.isSud && panchang.tithiNumber == 15) specialIdx = 17;
+        else if (panchang.gujMonthIndex == 9 && panchang.isSud && panchang.tithiNumber == 15) specialIdx = 18;
+        else if (panchang.gujMonthIndex == 9 && !panchang.isSud && panchang.tithiNumber == 8) specialIdx = 19;
+        else if (panchang.gujMonthIndex == 10 && panchang.isSud && panchang.tithiNumber == 4) specialIdx = 20;
+        else if (panchang.gujMonthIndex == 11 && panchang.isSud && panchang.tithiNumber == 10) specialIdx = 21;
+        else if (panchang.gujMonthIndex == 11 && panchang.isSud && panchang.tithiNumber == 15) specialIdx = 22;
+        else if (panchang.gujMonthIndex == 11 && !panchang.isSud && panchang.tithiNumber == 13) specialIdx = 23;
+        else if (panchang.gujMonthIndex == 11 && !panchang.isSud && panchang.tithiNumber == 14) specialIdx = 24;
+        else if (panchang.gujMonthIndex == 11 && !panchang.isSud && panchang.tithiNumber == 15) specialIdx = 25;
+    }
+    if (specialIdx < 0) {
+        if (panchang.tithiNumber == 11) specialIdx = 0;       // એકાદશી
+        else if (panchang.tithiNumber == 15 && panchang.isSud) specialIdx = 1;  // પૂનમ
+        else if (panchang.tithiNumber == 15 && !panchang.isSud) specialIdx = 2; // અમાસ
+        else if (panchang.isAdhikMaas) specialIdx = 3;      // અધિક માસ
     }
 
-    // Centered directly below the clock along the exact same vertical center axis:
-    // Clock center is at x=275 when metrics visible, or x=400 when metrics hidden.
-    int targetCenterX = _showSideMetrics ? 275 : 400;
-    int curX = targetCenterX - (totalW / 2);
-    int curY = 336; // Pill top is at curY - 5 = 331, height 42, bottom at 373 (card bottom is 380)
+    _lcd.fillRoundRect(254, 102, 212, 266, 14, colors.barBg);
+    _lcd.drawRoundRect(254, 102, 212, 266, 14, (specialIdx >= 0) ? colors.accent : colors.cardBorder);
 
-    // Clear ONLY the pill's own bounding box on date rollover (never touches dial above)
-    _lcd.fillRoundRect(curX - 14, curY - 6, totalW + 28, 44, 10, colors.cardBg);
+    uint8_t mIdx = panchang.gujMonthIndex % 12;
+    uint8_t pIdx = panchang.isSud ? 0 : 1;
 
-    // Subtle pill container placed at bottom of middle block (y=331..373)
-    _lcd.fillRoundRect(curX - 12, curY - 5, totalW + 24, 42, 10, colors.barBg);
-    _lcd.drawRoundRect(curX - 12, curY - 5, totalW + 24, 42, 10, colors.cardBorder);
+    // Above: વિ.સં. 2083 (HD native 1:1)
+    int vsGap = 6;
+    int vsW = gf.extras[0].w + vsGap + GujaratiHDRenderer::measureNumber(gf.digitsSm, panchang.vikramSamvat, 1);
+    int vsX = 360 - (vsW / 2);
+    vsX += GujaratiHDRenderer::drawToken(_lcd, vsX, 114, gf.extras[0], colors.textSecondary, colors.barBg) + vsGap;
+    GujaratiHDRenderer::drawNumber(_lcd, vsX, 114, gf.digitsSm, panchang.vikramSamvat, 1, colors.accent, colors.barBg);
 
-    // Amanta Month (e.g. કાર્તક)
-    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_AMANTA_MONTHS[mIdx], colors.accent, colors.barBg) + 8;
-    // Paksha (સુદ / વદ)
-    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_PAKSHA[pIdx], colors.textPrimary, colors.barBg) + 8;
-    // Tithi name (એકમ .. પૂનમ / અમાસ)
-    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_TITHI[tIdx], colors.textPrimary, colors.barBg) + 12;
-    // Separator '|'
-    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_EXTRAS[2], colors.accent, colors.barBg) + 12;
-    // Prefix "વિ.સં."
-    curX += GujaratiRenderer::drawToken(_lcd, curX, curY, GUJ_EXTRAS[0], colors.textSecondary, colors.barBg) + 8;
-    // Vikram Samvat Year (e.g. ૨૦૮૩)
-    curX += GujaratiRenderer::drawNumber(_lcd, curX, curY, panchang.vikramSamvat, colors.textPrimary, colors.barBg);
+    // Optional Special Tithi / Festival / Adhik Maas Badge (y=152)
+    if (specialIdx >= 0) {
+        const GujaratiHDToken &sp = gf.specials[specialIdx];
+        int spX = 360 - (sp.w / 2);
+        GujaratiHDRenderer::drawToken(_lcd, spX, 152, sp, colors.accent, colors.barBg);
+    }
+
+    // Middle: Big Tithi Number (1..15, HD anti-aliased)
+    int tW = GujaratiHDRenderer::measureNumber(gf.digitsBig, panchang.tithiNumber, 6);
+    int tX = 360 - (tW / 2);
+    GujaratiHDRenderer::drawNumber(_lcd, tX, 186, gf.digitsBig, panchang.tithiNumber, 6, colors.accent, colors.barBg);
+
+    // Below: Gujarati Month + Vad/Sud (HD native 1:1)
+    int mpGap = 8;
+    int mpW = gf.amantaMonths[mIdx].w + mpGap + gf.paksha[pIdx].w;
+    int mpX = 360 - (mpW / 2);
+    mpX += GujaratiHDRenderer::drawToken(_lcd, mpX, 310, gf.amantaMonths[mIdx], colors.textPrimary, colors.barBg) + mpGap;
+    GujaratiHDRenderer::drawToken(_lcd, mpX, 310, gf.paksha[pIdx], colors.accent, colors.barBg);
 }
 
 void ClockUI::renderSideWidgets(const ThemeColors &colors) {
-    if (!_showSideMetrics) return;
+    // 2-card / 3-card layouts occupy the full center card area
+    return;
 
     // Beautiful Right-Side Widget Card (x=530..755, y=110..360, w=225, h=250)
     _lcd.fillRoundRect(530, 110, 225, 250, 14, colors.barBg);
@@ -1847,7 +2138,8 @@ void ClockUI::renderSideWidgets(const ThemeColors &colors) {
 }
 
 void ClockUI::renderSideWidgetsDynamic(const ThemeColors &colors) {
-    if (!_showSideMetrics) return;
+    // 2-card / 3-card layouts occupy the full center card area
+    return;
 
     // Metric 1: Live Internal SoC Temperature
     float tempC = temperatureRead();
@@ -1911,7 +2203,18 @@ void ClockUI::renderFooter(const ThemeColors &colors) {
         _lcd.setTextDatum(textdatum_t::middle_center);
         _lcd.setFont(&fonts::FreeSans9pt7b);
         _lcd.setTextColor(colors.textSecondary, colors.cardBg);
-        _lcd.drawString("TAP TO SWITCH THEME", 400, 445);
+        _lcd.drawString("TAP TO SWITCH THEME", isGujaratiFont() ? 400 : 370, 445);
+
+        // Small bottom CAL toggle pill in English mode (x=518..592, y=432..456)
+        if (!isGujaratiFont()) {
+            _lcd.fillRoundRect(518, 432, 74, 24, 6, _showEnglishCalendar ? colors.accent : colors.barBg);
+            _lcd.drawRoundRect(518, 432, 74, 24, 6, colors.cardBorder);
+            _lcd.setTextDatum(textdatum_t::middle_center);
+            _lcd.setFont(&fonts::FreeSansBold9pt7b);
+            _lcd.setTextColor(_showEnglishCalendar ? colors.cardBg : colors.accent,
+                              _showEnglishCalendar ? colors.accent : colors.barBg);
+            _lcd.drawString("CAL", 555, 444);
+        }
 
         // Right: Live Connection / Network status badge (Signal bars + IP)
         renderStatusBadge(610, 445, colors);
@@ -1994,10 +2297,8 @@ void ClockUI::update() {
         renderStaticBackground(colors);
         renderHeader(colors);
         if (_clockMode == ClockMode::ANALOG_CLOCK) {
-            bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
-            int cx = _showSideMetrics ? 275 : 400;
-            int cy = showCalendar ? 208 : 235;
-            int radius = showCalendar ? 110 : 130;
+            int cx, cy, radius;
+            getAnalogGeometry(cx, cy, radius);
             renderAnalogDialStatic(colors, cx, cy, radius);
             renderAnalogHands(colors, cx, cy, radius);
         } else {
@@ -2027,10 +2328,8 @@ void ClockUI::update() {
     // 3. Live seconds update: update hands or tiny sprite + progress bar (once per second)
     if (_timeService.getSecond() != _lastRenderedSecond) {
         if (_clockMode == ClockMode::ANALOG_CLOCK) {
-            bool showCalendar = (_currentFont == ClockFont::GUJARATI_BALOO);
-            int cx = _showSideMetrics ? 275 : 400;
-            int cy = showCalendar ? 208 : 235;
-            int radius = showCalendar ? 110 : 130;
+            int cx, cy, radius;
+            getAnalogGeometry(cx, cy, radius);
             renderAnalogHands(colors, cx, cy, radius);
             _lastRenderedSecond = _timeService.getSecond();
             _lastRenderedMinute = _timeService.getMinute();

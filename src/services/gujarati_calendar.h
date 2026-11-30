@@ -8,6 +8,7 @@ struct GujaratiCalendarInfo {
     uint8_t tithiNumber;       // 1..15
     uint8_t tithiNameIndex;    // 0..15 (0=Ekam ... 14=Punam, 15=Amas)
     uint16_t vikramSamvat;     // e.g. 2083
+    bool isAdhikMaas = false;  // true during intercalary Adhik Maas
 };
 
 class GujaratiCalendar {

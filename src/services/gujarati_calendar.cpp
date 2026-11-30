@@ -1,4 +1,5 @@
 #include "gujarati_calendar.h"
+#include "gujarati_panchang_table.h"
 #include <cmath>
 
 #ifndef M_PI
@@ -76,11 +77,34 @@ double GujaratiCalendar::getLahiriAyanamsha(double jd) {
     return 23.856 + 0.013969 * T_years;
 }
 
+static double getGujaratSunriseUtc(uint16_t year, uint8_t month, uint8_t day) {
+    static const uint16_t daysBeforeMonth[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    int n = daysBeforeMonth[(month >= 1 && month <= 12) ? (month - 1) : 0] + day;
+    bool leap = ((year % 4 == 0) && (year % 100 != 0)) || (year % 400 == 0);
+    if (leap && month > 2) n += 1;
+
+    double lat = deg2rad(23.0225); // Ahmedabad, Gujarat
+    double angle = deg2rad(360.0 / 365.0 * (n - 81));
+    double decl = deg2rad(23.44 * std::sin(angle));
+    double eot = 9.87 * std::sin(2.0 * angle) - 7.53 * std::cos(angle) - 1.5 * std::sin(angle);
+    double cosHa = (std::cos(deg2rad(90.833)) / (std::cos(lat) * std::cos(decl))) - std::tan(lat) * std::tan(decl);
+    if (cosHa < -1.0) cosHa = -1.0;
+    if (cosHa > 1.0) cosHa = 1.0;
+    double haDeg = std::acos(cosHa) * (180.0 / M_PI);
+    double solarNoonUtc = 12.0 - (72.5714 / 15.0) - (eot / 60.0);
+    return solarNoonUtc - (haDeg / 15.0);
+}
+
 GujaratiCalendarInfo GujaratiCalendar::calculate(uint16_t year, uint8_t month, uint8_t day) {
     GujaratiCalendarInfo info;
 
-    // Calculate Udaya Tithi at sunrise (~06:00 IST = 00:30 UTC = 0.5 hours UTC)
-    double jdSunrise = getJulianDay(year, month, day, 0.5);
+    // 1. Fast exact lookup from embedded PROGMEM table (2026-2028)
+    if (GujaratiPanchangTable::lookup(year, month, day, info)) {
+        return info;
+    }
+
+    // 2. Fallback: Calculate Udaya Tithi at Gujarat sunrise (Ahmedabad)
+    double jdSunrise = getJulianDay(year, month, day, getGujaratSunriseUtc(year, month, day));
     double sunLong = 0.0, moonLong = 0.0;
     getSunMoonLong(jdSunrise, sunLong, moonLong);
 

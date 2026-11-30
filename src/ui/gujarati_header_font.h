@@ -160,6 +160,30 @@ public:
         return token.w;
     }
 
+    static int drawTokenScaled(LGFX_Device &lcd, int x, int y, const GujaratiBitmapToken &token, float scale, uint32_t fgColor, uint32_t bgColor) {
+        if (scale <= 1.01f) {
+            return drawToken(lcd, x, y, token, fgColor, bgColor);
+        }
+        int dstW = (int)roundf(token.w * scale);
+        int dstH = (int)roundf(token.h * scale);
+        int bytesPerRow = (token.w + 7) / 8;
+        lcd.startWrite();
+        for (int dy = 0; dy < dstH; ++dy) {
+            int sy = (int)(dy / scale);
+            if (sy >= token.h) sy = token.h - 1;
+            const uint8_t *rowPtr = token.bitmap + sy * bytesPerRow;
+            for (int dx = 0; dx < dstW; ++dx) {
+                int sx = (int)(dx / scale);
+                if (sx >= token.w) sx = token.w - 1;
+                uint8_t byteVal = pgm_read_byte(&rowPtr[sx >> 3]);
+                bool on = (byteVal & (0x80 >> (sx & 7))) != 0;
+                lcd.writePixel(x + dx, y + dy, on ? fgColor : bgColor);
+            }
+        }
+        lcd.endWrite();
+        return dstW;
+    }
+
     static int drawNumber(LGFX_Device &lcd, int x, int y, int num, uint32_t fgColor, uint32_t bgColor) {
         char buf[16];
         snprintf(buf, sizeof(buf), "%d", num);
@@ -168,6 +192,20 @@ public:
             int d = buf[i] - '0';
             if (d >= 0 && d <= 9) {
                 curX += drawToken(lcd, curX, y, GUJ_DIGITS[d], fgColor, bgColor) + 1;
+            }
+        }
+        return curX - x;
+    }
+
+    static int drawNumberScaled(LGFX_Device &lcd, int x, int y, int num, float scale, uint32_t fgColor, uint32_t bgColor) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%d", num);
+        int curX = x;
+        int gap = (int)roundf(scale);
+        for (int i = 0; buf[i] != '\0'; ++i) {
+            int d = buf[i] - '0';
+            if (d >= 0 && d <= 9) {
+                curX += drawTokenScaled(lcd, curX, y, GUJ_DIGITS[d], scale, fgColor, bgColor) + gap;
             }
         }
         return curX - x;

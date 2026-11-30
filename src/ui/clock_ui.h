@@ -5,6 +5,8 @@
 #include "../hal/ch422g.h"
 #include "../services/time_service.h"
 
+struct GujaratiHDFontSet;
+
 enum class ClockTheme {
     OBSIDIAN_CYAN = 0,
     WARM_MINIMALIST,
@@ -29,7 +31,8 @@ enum class ClockFont {
     MODERN_SANS = 0, // DejaVu Sans Bold
     TECH_UBUNTU,     // Ubuntu Sans Bold
     CLASSIC_SERIF,   // Liberation Serif Bold
-    GUJARATI_BALOO,  // Baloo Bhai 2 Bold Gujarati
+    GUJARATI_BALOO,  // Baloo Bhai 2 Regular Gujarati (HD)
+    GUJARATI_ANEK,   // Anek Gujarati (HD)
     FONT_COUNT
 };
 
@@ -68,6 +71,8 @@ public:
     void toggleDisplayRotation();
     void setDisplayUpsideDown(bool upsideDown);
     bool isDisplayUpsideDown() const { return _upsideDown; }
+    void toggleEnglishCalendar();
+    bool isEnglishCalendarVisible() const { return _showEnglishCalendar; }
     void setSleep(bool sleep);
     bool isSleeping() const { return !_backlightOn; }
     void toggleNightMode();
@@ -94,6 +99,7 @@ private:
     bool _needsFullRedraw;
     bool _showSideMetrics;
     bool _upsideDown;
+    bool _showEnglishCalendar;
 
     // Overlay & Dropdown states
     bool _quickDrawerOpen;
@@ -119,6 +125,12 @@ private:
     float    _lastPulseSec;
 
     ThemeColors getThemeColors() const;
+    void savePreferences() const;
+    bool isGujaratiFont() const {
+        return _currentFont == ClockFont::GUJARATI_BALOO || _currentFont == ClockFont::GUJARATI_ANEK;
+    }
+    const GujaratiHDFontSet &getGujaratiFontSet() const;
+    void getAnalogGeometry(int &cx, int &cy, int &radius) const;
     void renderStaticBackground(const ThemeColors &colors);
     void renderHeader(const ThemeColors &colors);
     void renderTimeDigits(const ThemeColors &colors);
